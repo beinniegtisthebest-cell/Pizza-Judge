@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pizza Quality Analyzer</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom font for a more appealing look */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom glow effect for the button */
+        .rate-button-glow {
+            transition: all 0.3s ease;
+            box-shadow: 0 0 10px rgba(239, 68, 68, 0.5), 0 0 20px rgba(239, 68, 68, 0.2);
+        }
+        .rate-button-glow:hover {
+            box-shadow: 0 0 15px rgba(239, 68, 68, 0.7), 0 0 30px rgba(239, 68, 68, 0.4);
+        }
+    </style>
+</head>
+<body class="bg-gray-900 min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main Application Container -->
+    <div class="bg-gray-800 text-white rounded-3xl shadow-2xl p-6 sm:p-10 max-w-xl w-full">
+        
+        <h1 class="text-3xl font-extrabold text-red-400 mb-2 border-b border-red-700 pb-2">
+            🍕 AI Pizza Judge 🍕
+        </h1>
+        <p class="text-sm text-gray-400 mb-6">
+            Upload an image and let the Gemini model analyze its quality.
+        </p>
+
+        <!-- Image Upload and Preview -->
+        <div class="mb-6">
+            <label for="imageUpload" class="block text-sm font-medium text-gray-300 mb-2">
+                Upload Pizza Image:
+            </label>
+            <input type="file" id="imageUpload" accept="image/*" class="w-full text-sm text-gray-500
+                file:mr-4 file:py-2 file:px-4
+                file:rounded-full file:border-0
+                file:text-sm file:font-semibold
+                file:bg-red-500 file:text-white
+                hover:file:bg-red-600 transition duration-150">
+        </div>
+        
+        <!-- Image Preview Area -->
+        <div class="flex justify-center mb-6">
+            <img id="imagePreview" src="https://placehold.co/300x200/333/fff?text=No+Image+Selected" alt="Image Preview" 
+                 class="max-h-64 max-w-full rounded-xl border-2 border-dashed border-gray-600 object-contain shadow-inner">
+        </div>
+
+        <!-- Rating Button -->
+        <button id="rateButton" 
+                class="w-full py-3 bg-red-600 text-white font-bold text-lg rounded-xl rate-button-glow transition duration-300 disabled:opacity-50"
+                disabled>
+            <span id="buttonText">Rate Pizza!</span>
+        </button>
+
+        <!-- Output and Loading Area -->
+        <div id="resultContainer" class="mt-8">
+            <!-- Results will be injected here -->
+        </div>
+
+    </div>
+
+    <script>
+        // --- API & Utility Configuration ---
+        const API_KEY = ""; // Canvas will provide this key at runtime
+        const API_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=" + API_KEY;
+        const IMAGE_UPLOAD = document.getElementById('imageUpload');
+        const IMAGE_PREVIEW = document.getElementById('imagePreview');
+        const RATE_BUTTON = document.getElementById('rateButton');
+        const BUTTON_TEXT = document.getElementById('buttonText');
+        const RESULT_CONTAINER = document.getElementById('resultContainer');
+        let base64Image = null; // Stores the base64 string of the uploaded image
+
+        // Define the JSON schema for structured output (MANDATORY for reliable parsing)
+        const PIZZA_RATING_SCHEMA = {
+            type: "OBJECT",
+            properties: {
+                isPizza: { 
+                    type: "BOOLEAN", 
+                    description: "True if the image contains a pizza, false otherwise." 
+                },
+                overallRating: { 
+                    type: "INTEGER", 
+                    description: "The final rating (0-10). Must be 0 if isPizza is false, otherwise based on individual scores." 
+                },
+                quality: { 
+                    type: "OBJECT", 
+                    properties: { score: { type: "INTEGER", description: "Score 0-10." }, comment: { type: "STRING" } } 
+                },
+                crustCondition: { 
+                    type: "OBJECT", 
+                    properties: { score: { type: "INTEGER", description: "Score 0-10." }, comment: { type: "STRING" } } 
+                },
+                cheesiness: { 
+                    type: "OBJECT", 
+                    properties: { score: { type: "INTEGER", description: "Score 0-10." }, comment: { type: "STRING" } } 
+                },
+                looks: { 
+                    type: "OBJECT", 
+                    properties: { score: { type: "INTEGER", description: "Score 0-10." }, comment: { type: "STRING" } } 
+                },
+            },
+            required: ["isPizza", "overallRating", "quality", "crustCondition", "cheesiness", "looks"]
+        };
+
+
+        // --- Helper Functions ---
+
+        /**
+         * Converts a File object to a Base64 string for API submission.
+         * @param {File} file - The uploaded image file.
+         * @returns {Promise<string>} - The base64 data string.
+         */
+        function imageToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.readAsDataURL(file);
+                reader.onload = () => {
+                    // Remove the MIME type prefix (e.g., 'data:image/jpeg;base64,')
+                    const base64String = reader.result.split(',')[1];
+                    resolve(base64String);
+                };
+                reader.onerror = error => reject(error);
+            });
+        }
+
+        /**
+         * Renders the rating results into the HTML container.
+         * @param {Object} data - The parsed JSON data from the API.
+         */
+        function renderResults(data) {
+            RESULT_CONTAINER.innerHTML = ''; // Clear previous results
+
+            // Determine primary status and color
+            const isPizza = data.isPizza;
+            const overallRating = data.overallRating;
+
+            let headerHtml = '';
+            let detailHtml = '';
+
+            if (isPizza && overallRating > 0) {
+                // Good Pizza Rating
+                const color = overallRating >= 7 ? 'text-green-400' : (overallRating >= 4 ? 'text-yellow-400' : 'text-red-400');
+                headerHtml = `
+                    <h2 class="text-4xl font-extrabold ${color} mb-4">
+                        Overall Score: ${overallRating}/10
+                    </h2>
+                    <p class="text-gray-300 text-lg mb-6">
+                        Detailed breakdown by the AI Judge:
+                    </p>
+                `;
+
+                // Render individual scores
+                const criteria = ['quality', 'crustCondition', 'cheesiness', 'looks'];
+                detailHtml = criteria.map(key => {
+                    const item = data[key];
+                    const label = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase()); // Format to "Crust Condition"
+                    return `
+                        <div class="mb-4 bg-gray-700 p-4 rounded-xl shadow-md">
+                            <div class="flex justify-between items-center mb-1">
+                                <span class="font-semibold text-red-300">${label}:</span>
+                                <span class="text-xl font-bold text-white">${item.score}/10</span>
+                            </div>
+                            <p class="text-sm text-gray-400 italic">"${item.comment}"</p>
+                        </div>
+                    `;
+                }).join('');
+
+            } else {
+                // Not Pizza or Zero Rating
+                headerHtml = `
+                    <h2 class="text-4xl font-extrabold text-red-500 mb-4">
+                        OVERALL SCORE: 0/10
+                    </h2>
+                    <p class="text-lg text-gray-300 mb-6">
+                        🚨 The item uploaded was determined to be **not a pizza** or had critically low quality.
+                    </p>
+                `;
+            }
+
+            RESULT_CONTAINER.innerHTML = `
+                <div class="border-t-2 border-red-600 pt-6">
+                    ${headerHtml}
+                    ${detailHtml}
+                </div>
+            `;
+        }
+        
+        /**
+         * Main function to call the Gemini API for image analysis.
+         * Uses exponential backoff for resilience.
+         * @param {number} attempt - Current retry attempt number.
+         */
+        async function callGeminiAPI(attempt = 0) {
+            if (!base64Image) {
+                RESULT_CONTAINER.innerHTML = `<p class="text-red-500">Error: No image data found.</p>`;
+                return;
+            }
+
+            const systemPrompt = `You are a world-class Pizza Quality Analyzer. Your task is to critique the submitted image based on specific criteria and return a score from 0 to 10 for each.
+            
+            SCORING RULES:
+            1. If the image is NOT clearly a pizza, set the 'isPizza' property to false and the 'overallRating' to 0. All individual scores must still be 0-10 based on the image content (e.g., if it's a perfect cake, score its 'looks' highly but its 'crust' low).
+            2. If the image IS a pizza, calculate the 'overallRating' as a rounded average of the four criteria scores.
+            3. CRITERIA: Quality (Ingredients, freshness), Crust Condition (Color, texture, rise, structural integrity), Cheesiness (Melt, coverage, texture, browning), Looks (Visual appeal, presentation, symmetry).
+            4. All scores must be integers between 0 and 10.`;
+
+            const userQuery = "Analyze this image and provide a structured JSON rating report based on the criteria provided in the system instruction.";
+
+            const payload = {
+                contents: [{
+                    parts: [
+                        { text: userQuery },
+                        {
+                            inlineData: {
+                                mimeType: IMAGE_UPLOAD.files[0].type,
+                                data: base64Image
+                            }
+                        }
+                    ]
+                }],
+                systemInstruction: {
+                    parts: [{ text: systemPrompt }]
+                },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: PIZZA_RATING_SCHEMA,
+                }
+            };
+
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    if (response.status === 429 && attempt < 3) { // Too Many Requests (Rate Limit)
+                        const delay = Math.pow(2, attempt) * 1000;
+                        console.warn(`Rate limit hit. Retrying in ${delay / 1000}s...`);
+                        await new Promise(res => setTimeout(res, delay));
+                        return callGeminiAPI(attempt + 1); // Retry with increased attempt count
+                    }
+                    throw new Error(`API Request failed with status: ${response.status}`);
+                }
+
+                const result = await response.json();
+                const jsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                
+                if (jsonText) {
+                    const ratingData = JSON.parse(jsonText);
+                    renderResults(ratingData);
+                } else {
+                    throw new Error("API response was missing expected structured content.");
+                }
+
+            } catch (error) {
+                console.error("Gemini API Error:", error);
+                RESULT_CONTAINER.innerHTML = `<p class="text-red-500 font-bold p-4 bg-red-900/50 rounded-xl">
+                    ⚠️ An error occurred during analysis: ${error.message}
+                </p>`;
+            } finally {
+                // Re-enable button and clear loading state
+                RATE_BUTTON.disabled = false;
+                BUTTON_TEXT.textContent = "Rate Pizza!";
+            }
+        }
+
+
+        // --- Event Handlers ---
+
+        // 1. Handle image file selection and preview
+        IMAGE_UPLOAD.addEventListener('change', async (event) => {
+            const file = event.target.files[0];
+            if (file) {
+                // Show file preview
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    IMAGE_PREVIEW.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+
+                // Convert to Base64 and enable button
+                try {
+                    base64Image = await imageToBase64(file);
+                    RATE_BUTTON.disabled = false;
+                    RESULT_CONTAINER.innerHTML = '';
+                    BUTTON_TEXT.textContent = "Rate Pizza!";
+                } catch (e) {
+                    console.error("File conversion error:", e);
+                    base64Image = null;
+                    RATE_BUTTON.disabled = true;
+                }
+            } else {
+                IMAGE_PREVIEW.src = "https://placehold.co/300x200/333/fff?text=No+Image+Selected";
+                RATE_BUTTON.disabled = true;
+                base64Image = null;
+            }
+        });
+
+        // 2. Handle button click to start rating
+        RATE_BUTTON.addEventListener('click', () => {
+            if (base64Image) {
+                RATE_BUTTON.disabled = true;
+                BUTTON_TEXT.textContent = "Analyzing... Please wait...";
+                RESULT_CONTAINER.innerHTML = `
+                    <div class="flex justify-center items-center p-6">
+                        <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-red-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span class="text-red-400">Consulting the Pizza Oracle...</span>
+                    </div>
+                `;
+                callGeminiAPI();
+            }
+        });
+
+    </script>
+</body>
+</html>
+
+
